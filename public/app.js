@@ -71,9 +71,9 @@ let icons = null;
 function drawIcons() {
   icons = ICONS.map(d => {
     const c = document.createElement("canvas"); c.width = c.height = RS;
-    const g = c.getContext("2d"), k = RS / 48;
-    g.setTransform(k, 0, 0, k, RS / 4, RS / 4);
-    g.lineWidth = 1.4; g.lineCap = g.lineJoin = "round"; g.strokeStyle = "#111"; g.stroke(new Path2D(d));
+    const g = c.getContext("2d"), k = RS / 72;
+    g.setTransform(k, 0, 0, k, RS / 3, RS / 3);
+    g.lineWidth = 1.6; g.lineCap = g.lineJoin = "round"; g.strokeStyle = "#111"; g.stroke(new Path2D(d));
     return c;
   });
 }
@@ -129,9 +129,10 @@ function wake(t) {          // load the picture only once the square comes into 
   t.img = new Image(); t.img.alt = ""; t.img.draggable = false; t.img.decoding = "async"; t.img.src = t.src;
   t.pic.append(t.img);
 }
+const isOwner = () => window.claude?.gate?.open() !== false;
 function press(t) {
   const d = days.get(t.key);
-  if (d) return openViewer(t.key, t.el);
+  if (d && !(d.sample && isOwner())) return openViewer(t.key, t.el);
   if (t.key > today) {
     t.el.classList.remove("nope"); void t.el.offsetWidth; t.el.classList.add("nope");
     return toast(`Not yet, champ. This one opens on ${fmt(t.key, {day: "numeric", month: "long"})}.`);
@@ -141,7 +142,7 @@ function press(t) {
 
 /* ---------- which days exist ---------- */
 function refresh() {
-  if (loaded || storeDown) samples = real.size ? new Map() : sampleDays(today, addDays);
+  if (loaded || storeDown) samples = sampleDays(today, addDays, ordinal, real.size > 0);
   days = new Map([...samples, ...real]);
   order = [...days.keys()].sort().reverse();
   for (const [k, t] of tiles) if (!days.has(k) && !t.inMonth && !t.near) { if (t.m > 0) t.to = 0; else { t.el.remove(); tiles.delete(k); } }
@@ -227,7 +228,7 @@ function setSorted(v) {
   if (v === sorted) return;
   if (v) setSpiral(false);
   sorted = v;
-  if (v && !samples.size) month = Math.min(range()[1], Math.max(range()[0], month));
+  if (v) month = Math.min(range()[1], Math.max(range()[0], month));
   document.documentElement.classList.toggle("sorted", v);
   document.documentElement.classList.toggle("locked", v);
   $("monthbar").inert = !v;
@@ -458,7 +459,7 @@ function fillViewer(key) {
   $("viewer").style.setProperty("--c", R?.c ?? "#fff"); $("viewer").style.setProperty("--on", R?.on ?? "#000");
   $("vdate").textContent = longDate(key) + (d.sample ? " (sample)" : "");
   $("vrate").textContent = R?.name ?? ""; $("vtext").textContent = d.text || "";
-  $("vedit").hidden = !!d.sample || window.claude?.gate?.open() === false;
+  $("vedit").hidden = !isOwner();
   const box = $("vmedia"); box.classList.toggle("many", d.media.length > 1); box.scrollLeft = 0;
   box.tabIndex = d.media.length > 1 ? 0 : -1;
   box.replaceChildren(...d.media.map((m, i) => {

@@ -1,4 +1,4 @@
-// Lorem ipsum days that show the effect while the diary is empty. They are made here and never saved.
+// Lorem ipsum days that fill the wall around the real ones. They are made here and never saved.
 const LOREM = [
   "Lorem ipsum dolor sit amet, consectetur adipiscing elit.",
   "Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.",
@@ -26,14 +26,15 @@ const ICONS = [
   circle(5.5, 16.5, 3.5) + circle(18.5, 16.5, 3.5) + "M5.500 16.500 9 9.500h6.800l2.700 7M9 9.500l3 7 3.800-7M5.500 16.500H12M7.500 9.500h3M15.800 9.500 14.800 6.500h2.700",
   circle(12, 12, 4) + "M12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M5.300 18.700l1.400-1.400M17.300 6.700l1.400-1.400"
 ];
-const iconTile = n => "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="-12 -12 48 48" width="480" height="480"><path fill="#f1f1f1" d="M-12-12h48v48h-48z"/><path d="${ICONS[n % ICONS.length]}" fill="none" stroke="#111" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`);
-function sampleDays(lastKey, addDays) {
+const iconTile = n => "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="-24 -24 72 72" width="480" height="480"><path fill="#f1f1f1" d="M-24-24h72v72h-72z"/><path d="${ICONS[n % ICONS.length]}" fill="none" stroke="#111" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`);
+function sampleDays(lastKey, addDays, dayNumber, mixed) {      // mixed: real days are there too, so no made-up ratings
   const out = new Map();
-  for (let i = 0; i < 52; i++) {
-    if (i % 11 === 6) continue;
-    const key = addDays(lastKey, -1 - i), media = [{src: iconTile(i)}];
-    if (i % 4 === 0) media.push({src: iconTile(i + 5)});
-    out.set(key, {key, text: LOREM[i % 8] + " " + LOREM[(i + 3) % 8], rating: i * 3 % 5, media, sample: true});
+  for (let i = 1; i <= 52; i++) {
+    const key = addDays(lastKey, -i), n = dayNumber(key);         // the day itself decides, so a box looks the same tomorrow
+    if (n % 11 === 6) continue;
+    const media = [{src: iconTile(n)}];
+    if (n % 4 === 0) media.push({src: iconTile(n + 5)});
+    out.set(key, {key, text: LOREM[n % 8] + " " + LOREM[(n + 3) % 8], rating: mixed ? null : n * 3 % 5, media, sample: true});
   }
   return out;
 }
