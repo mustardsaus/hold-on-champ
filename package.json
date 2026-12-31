@@ -1,0 +1,7 @@
+{
+  "name": "hold-on-champ",
+  "private": true,
+  "type": "module",
+  "engines": {"node": "22.x"},
+  "dependencies": {"@vercel/blob": "3.0.1"}
+}
