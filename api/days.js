@@ -2,7 +2,7 @@ import {guard, json} from "../lib/auth.js";
 import {DAY, changeDays, readDays, tidy, usageOf} from "../lib/store.js";
 
 const reply = docs => json({docs, usage: usageOf(docs)});
-const dayOf = req => { const d = new URL(req.url, "http://x").searchParams.get("day"); return DAY.test(d) ? d : null; };
+const dayOf = req => { const d = new URL(req.url, "http://x").searchParams.get("day"); return DAY.test(d) && d >= "2027-01-01" ? d : null; };
 
 export const GET = guard(async () => reply((await readDays()).docs));
 export const PUT = guard(async req => {

@@ -20,9 +20,11 @@ const fmt = (k, o) => dateOf(k).toLocaleDateString("en-GB", o);
 const nth = k => { const d = +k.slice(8); return d + (d > 3 && d < 21 ? "th" : ["th", "st", "nd", "rd"][d % 10] || "th"); };
 const longDate = k => fmt(k, {weekday: "long", day: "numeric", month: "long"});
 let today = keyOf(new Date());
+const START = "2027-01-01";           // the diary has no days before this one
 
 /* ---------- state ---------- */
-let real = new Map(), samples = new Map(), days = new Map(), order = [];   // order: newest first
+let days = new Map(), order = [];      // the saved days, and their dates with the newest first
+let hung = [];                        // everything on the wall, nearest first: saved days, then mystery boxes
 let loaded = false, db = null, assets = null, storeDown = false;
 const flip = {wall: false, spiral: false, month: false};   // each mode has its own order; the usual one is false
 let sorted = false, spiral = false, month = 0;
@@ -65,30 +67,6 @@ function drawAtlas() {
   }
 }
 
-/* ---------- the reel: a sample day shows a little wheel of icons that spins, settles and spins again ---------- */
-const RS = 168, SLOT = .92;            // canvas size, and the angle between two icons on the wheel
-let icons = null;
-function drawIcons() {
-  icons = ICONS.map(d => {
-    const c = document.createElement("canvas"); c.width = c.height = RS;
-    const g = c.getContext("2d"), k = RS / 72;
-    g.setTransform(k, 0, 0, k, RS / 3, RS / 3);
-    g.lineWidth = 1.6; g.lineCap = g.lineJoin = "round"; g.strokeStyle = "#111"; g.stroke(new Path2D(d));
-    return c;
-  });
-}
-function reel(t, now) {
-  icons || drawIcons();
-  const T = 3.6 + t.o % 7 * .4, at = now / 1000 / T + t.o * .37, n = Math.floor(at), q = Math.min(1, (at - n) / .5), hop = 4 + t.o % 3;
-  const pos = calm() ? t.o * 5 : t.o * 5 + n * hop + hop * (1 + 1.9 * (q - 1) ** 3 + .9 * (q - 1) ** 2);      // runs past a touch, then drops back
-  if (pos === t.frame) return;
-  t.frame = pos; const g = t.ctx; g.clearRect(0, 0, RS, RS);
-  for (let i = Math.floor(pos) - 1; i <= Math.floor(pos) + 2; i++) {
-    const a = (i - pos) * SLOT, c = Math.cos(a); if (c <= .08) continue;
-    g.globalAlpha = c ** 2.2; g.drawImage(icons[mod(i, icons.length)], 0, RS / 2 + Math.sin(a) * RS * .56 - RS / 2 * c, RS, RS * c);
-  }
-}
-
 /* ---------- one square per day ---------- */
 const tiles = new Map();
 const golden = 2.399963;
@@ -110,7 +88,7 @@ function makeTile(key) {
   return t;
 }
 function dress(t) {
-  const d = days.get(t.key), kind = d ? d.sample ? "reel" : "photo" : t.key > today ? "box" : "empty";
+  const d = days.get(t.key), kind = d ? "photo" : "box";
   const cover = d?.media?.[0], src = cover ? cover.src || "/_blob/" + cover.thumb : "";
   const sig = [kind, src, d?.rating, t.key === today, t.inMonth, cover?.kind].join();
   if (sig === t.sig) return;
@@ -118,10 +96,10 @@ function dress(t) {
   t.el.className = `day ${kind}${t.key === today ? " today" : ""}${cover?.kind === "video" ? " video" : ""}${t.on ? " on" : ""}`;
   t.lab.textContent = nth(t.key) + (t.inMonth ? "" : " " + fmt(t.key, {month: "short"}));
   if (d && RATES[d.rating]) { const i = document.createElement("i"); i.style.background = RATES[d.rating].c; t.lab.append(i); }
-  t.el.setAttribute("aria-label", longDate(t.key) + (d ? (RATES[d.rating] ? `, ${RATES[d.rating].name}` : "") + (d.sample ? ", sample" : "") : kind === "box" ? ", still a mystery" : ", nothing yet, add this day"));
+  t.el.setAttribute("aria-label", longDate(t.key) + (d ? (RATES[d.rating] ? `, ${RATES[d.rating].name}` : "") : t.key > today || !isOwner() ? ", still a mystery" : ", nothing yet, add this day"));
   t.pic.replaceChildren(); t.ctx = null; t.img = null; t.frame = -1;
-  if (kind === "box" || kind === "reel") {
-    const c = document.createElement("canvas"); c.width = c.height = kind === "box" ? FS : RS; t.pic.append(c); t.ctx = c.getContext("2d");
+  if (kind === "box") {
+    const c = document.createElement("canvas"); c.width = c.height = FS; t.pic.append(c); t.ctx = c.getContext("2d");
   }
 }
 function wake(t) {          // load the picture only once the square comes into view
@@ -131,40 +109,40 @@ function wake(t) {          // load the picture only once the square comes into 
 }
 const isOwner = () => window.claude?.gate?.open() !== false;
 function press(t) {
-  const d = days.get(t.key);
-  if (d && !(d.sample && isOwner())) return openViewer(t.key, t.el);
-  if (t.key > today) {
-    t.el.classList.remove("nope"); void t.el.offsetWidth; t.el.classList.add("nope");
-    return toast(`Not yet, champ. This one opens on ${fmt(t.key, {day: "numeric", month: "long"})}.`);
-  }
-  openEditor(t.key);
+  if (days.has(t.key)) return openViewer(t.key, t.el);
+  if (t.key <= today && isOwner()) return openEditor(t.key);
+  t.el.classList.remove("nope"); void t.el.offsetWidth; t.el.classList.add("nope");
+  toast(t.key > today ? `Not yet, champ. This one opens on ${fmt(t.key, {day: "numeric", month: "long"})}.` : "Nothing in this one yet, champ.");
 }
 
 /* ---------- which days exist ---------- */
+const BOXES = 52;
 function refresh() {
-  if (loaded || storeDown) samples = sampleDays(today, addDays, ordinal, real.size > 0);
-  days = new Map([...samples, ...real]);
   order = [...days.keys()].sort().reverse();
-  for (const [k, t] of tiles) if (!days.has(k) && !t.inMonth && !t.near) { if (t.m > 0) t.to = 0; else { t.el.remove(); tiles.delete(k); } }
+  const boxes = [];                   // a missed day keeps its box, and the days to come queue up behind
+  if (loaded || storeDown) {
+    for (let k = today, n = 0; k >= START && n < 12; k = addDays(k, -1)) if (!days.has(k)) { boxes.push(k); n++; }
+    for (let k = today < START ? START : addDays(today, 1); boxes.length < BOXES; k = addDays(k, 1)) boxes.push(k);
+  }
+  hung = flip.wall ? [...order].reverse().concat(boxes.reverse()) : [...order, ...boxes];
+  const up = new Set(hung);
+  for (const [k, t] of tiles) if (!up.has(k) && !t.inMonth && !t.near) { if (t.m > 0) t.to = 0; else { t.el.remove(); tiles.delete(k); } }
   for (const t of tiles.values()) t.i = -1;
-  order.forEach((k, i) => {
+  hung.forEach((k, i) => {
     let t = tiles.get(k); if (!t) tiles.set(k, t = makeTile(k));
-    t.i = flip.wall ? order.length - 1 - i : i; t.fi ??= t.i;
-    t.el.style.zIndex = (order.length - t.i) * 2;
+    t.i = i; t.fi ??= t.i;
+    t.el.style.zIndex = (hung.length - i) * 2;
   });
   const [lo, hi] = range();
   if (!month) month = Math.min(hi, Math.max(lo, monthOf(today)));
   layMonth(true); laySpiral();
   for (const t of tiles.values()) dress(t);
-  const has = !!days.get(today), say = has ? "Open today" : "Add today"; $("add").classList.toggle("has", has); $("add").title = say; $("add").setAttribute("aria-label", say);
+  const has = days.has(today), say = has ? "Open today" : today < START ? "Opens on 1 January" : "Add today"; $("add").classList.toggle("has", has); $("add").title = say; $("add").setAttribute("aria-label", say);
   $("note").hidden = !storeDown;
-  title.style.zIndex = order.length ? order.length * 2 - 1 : 0;
+  title.style.zIndex = hung.length ? hung.length * 2 - 1 : 0;
   measure();
 }
-const range = () => {
-  const first = order.length ? monthOf(order[order.length - 1]) : Infinity, now = monthOf(today);
-  return [Math.min(2027 * 12, now, first), Math.max(2027 * 12, Math.floor(now / 12) * 12) + 11];
-};
+const range = () => { const from = monthOf(START); return [from, Math.max(from, Math.floor(monthOf(today) / 12) * 12) + 11]; };
 
 /* ---------- the month: 4 rows, 7 columns, row 4 also carries 29, 30 and 31 ---------- */
 let rows = [[], [], [], []];
@@ -257,7 +235,7 @@ function measure() {
   document.documentElement.style.setProperty("--cal", top + "px");
   wallSize = clamp(Math.min(W, H) * .21, 92, 200);
   hx = W / 2 - wallSize * .42; hy = H / 2 - wallSize * .5 - 78;
-  const depth = order.length ? Math.max(TITLE_Z + 500, (order.length - 1) * DZ) : 0;
+  const depth = hung.length ? Math.max(TITLE_Z + 500, (hung.length - 1) * DZ) : 0;
   track.style.height = H + (spiral ? ring.length * LAPS * STEP : depth / SCROLL) + "px";
   R0 = W <= 760 ? Math.max(W, H) * .36 : H * .43;
   const c = $("shell"), dpr = Math.min(2, devicePixelRatio || 1);
@@ -272,10 +250,9 @@ new ResizeObserver(measure).observe(stage);
 const TURN = Math.PI * 2 / 24, SHRINK = Math.log(.987), BIG = 38, STEP = 34, LAPS = 24, pen = $("shell").getContext("2d");
 let ring = [], ringSig = "", R0 = 400, gs = 0, sc = 0, rot = -2.2, shell = [];
 function laySpiral() {
-  const first = order.length ? order[order.length - 1] : "9999", a = first < "2027-01-01" ? first : "2027-01-01";
   const z = `${Math.max(2027, +today.slice(0, 4))}-12-31`;
-  const sig = [a, z, flip.spiral, flip.spiral && today].join(); if (sig === ringSig) return;
-  ringSig = sig; ring = []; for (let k = a; k <= z; k = addDays(k, 1)) ring.push(k);
+  const sig = [z, flip.spiral, flip.spiral && today].join(); if (sig === ringSig) return;
+  ringSig = sig; ring = []; for (let k = START; k <= z; k = addDays(k, 1)) ring.push(k);
   if (flip.spiral) { const n = Math.max(0, ring.indexOf(today) + 1), past = ring.splice(0, n).reverse(); ring = [...past, ...ring.reverse()]; }   // today on the rim, winding back
 }
 const thumbs = new Map();
@@ -309,8 +286,8 @@ function drawSpiral(now, dt) {
     pen.globalAlpha = fog * E;
     const src = day?.media[0] && (day.media[0].src || "/_blob/" + day.media[0].thumb), im = src && s > 5 ? thumb(src) : null;
     if (im) pen.drawImage(im, x - s / 2, y - s / 2, s, s);
-    else if (!day && key > today && atlas && s > 5) { const f = still ? 14 : Math.floor(mod(now / 62 + v * 5, FR)); pen.drawImage(atlas, f % COLS * FS, (f / COLS | 0) * FS, FS, FS, x - s * .6, y - s * .6, s * 1.2, s * 1.2); }
-    else { pen.fillStyle = day ? RATES[day.rating]?.c ?? "#ccc" : key > today ? "#d58cf0" : "#e4e4e4"; pen.fillRect(x - s / 2, y - s / 2, s, s); }
+    else if (!day && atlas && s > 5) { const f = still ? 14 : Math.floor(mod(now / 62 + v * 5, FR)); pen.drawImage(atlas, f % COLS * FS, (f / COLS | 0) * FS, FS, FS, x - s * .6, y - s * .6, s * 1.2, s * 1.2); }
+    else { pen.fillStyle = day ? RATES[day.rating]?.c ?? "#ccc" : "#d58cf0"; pen.fillRect(x - s / 2, y - s / 2, s, s); }
   }
   pen.globalAlpha = 1;
 }
@@ -338,9 +315,7 @@ function put(t, x, y, s, o, label, fog) {
   if (l !== t.l) { t.l = l; t.lab.style.transform = `scale(${l})`; }
 }
 function tumble(t, now) {
-  if (!t.ctx || !t.on) return;
-  if (t.kind === "reel") return reel(t, now);
-  if (!atlas) return;
+  if (!t.ctx || !t.on || !atlas) return;
   const f = calm() ? 14 : Math.floor(mod(now / 62 + t.o * 5, FR));
   if (f === t.frame) return;
   t.frame = f; t.ctx.clearRect(0, 0, FS, FS);
@@ -449,7 +424,7 @@ $("modes").onclick = e => { const m = e.target.dataset.mode; if (m) setMode(m); 
 $("order").onclick = flipOrder;
 $("prev").onclick = () => go(-1);
 $("next").onclick = () => go(1);
-$("add").onclick = () => days.get(today) ? openViewer(today, $("add")) : openEditor(today);
+$("add").onclick = () => today < START ? toast("Hold on, champ. The first day opens on 1 January.") : days.has(today) ? openViewer(today, $("add")) : openEditor(today);
 
 /* ---------- reading a day ---------- */
 let viewing = null, viewed = "";
@@ -457,7 +432,7 @@ function fillViewer(key) {
   const d = days.get(key), R = RATES[d.rating];
   viewing = key; viewed = JSON.stringify(d);
   $("viewer").style.setProperty("--c", R?.c ?? "#fff"); $("viewer").style.setProperty("--on", R?.on ?? "#000");
-  $("vdate").textContent = longDate(key) + (d.sample ? " (sample)" : "");
+  $("vdate").textContent = longDate(key);
   $("vrate").textContent = R?.name ?? ""; $("vtext").textContent = d.text || "";
   $("vedit").hidden = !isOwner();
   const box = $("vmedia"); box.classList.toggle("many", d.media.length > 1); box.scrollLeft = 0;
@@ -491,8 +466,9 @@ let draft = null, busy = false, asking = null, quota = "";
 $("rates").innerHTML = RATES.map((r, i) => `<label class="rate" style="--c:${r.c};--on:${r.on}"><input type="radio" name="rate" id="rate${i}" value="${i}"><span>${r.name}</span></label>`).join("");
 const same = () => !draft || JSON.stringify([draft.text, draft.rating, draft.items.map(i => i.id || "new")]) === draft.was;
 function openEditor(key, keep) {
+  if (key < START || key > today) return;
   if (window.claude?.gate && !window.claude.gate.open()) return void window.claude.gate.ask(() => openEditor(key, keep));
-  const d = real.get(key);
+  const d = days.get(key);
   draft = {key, text: d?.text ?? "", rating: d?.rating ?? null, items: (d?.media ?? []).map(m => ({...m})), base: d?.updatedAt ?? null};
   draft.was = JSON.stringify([draft.text, draft.rating, draft.items.map(i => i.id)]);
   if (keep) { draft.text = keep.text; draft.rating = keep.rating; }
@@ -606,7 +582,7 @@ $("form").addEventListener("submit", async e => {
   } finally { audio?.close().catch(() => {}); }
 });
 async function remove() {
-  const k = draft.key, d = real.get(k);
+  const k = draft.key, d = days.get(k);
   working(true, "Deleting…");
   try {
     await db.doc("days/" + k).delete();
@@ -640,7 +616,7 @@ async function connect() {
   if (!db) return dead();
   db.collection("days").onSnapshot(s => {
     if (s.metadata.fromCache && s.empty) return;
-    real = new Map(s.docs.filter(d => /^\d{4}-\d\d-\d\d$/.test(d.id)).map(d => [d.id, clean(d.id, d.data())]).filter(([, d]) => d.media.length));
+    days = new Map(s.docs.filter(d => /^\d{4}-\d\d-\d\d$/.test(d.id) && d.id >= START).map(d => [d.id, clean(d.id, d.data())]).filter(([, d]) => d.media.length));
     if (!s.metadata.fromCache) { loaded = true; storeDown = false; clearTimeout(slow); }
     refresh();
     if (viewing) { const d = days.get(viewing); if (!d) $("viewer").close(); else if (JSON.stringify(d) !== viewed) fillViewer(viewing); }

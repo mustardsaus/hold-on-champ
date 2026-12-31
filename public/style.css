@@ -27,12 +27,7 @@ h1,h2,p{margin:0}
 .day .pic>*{opacity:var(--fog,1)}
 .day img{width:100%;height:100%;object-fit:cover;display:block;-webkit-user-drag:none}
 .day canvas{width:116%;height:116%;margin:-8%;display:block}
-.day.reel canvas{width:100%;height:100%;margin:0}
 .day.box .pic{background:none;overflow:visible}
-.day.empty .pic::before,.day.empty .pic::after{content:"";position:absolute;width:44px;height:7px;background:#b9b9b9}
-.day.empty .pic::after{rotate:90deg}
-.day.today.empty .pic{background:#ffd21f}
-.day.today.empty .pic::before,.day.today.empty .pic::after{background:#000}
 .day.video .pic::after{content:"";position:absolute;right:14px;bottom:14px;width:34px;height:34px;background:#fff;clip-path:polygon(18% 8%,92% 50%,18% 92%)}
 @media(hover:hover){.day:hover .pic{scale:1.05}}
 .day.nope .pic{animation:nope .45s}
