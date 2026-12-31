@@ -24,7 +24,7 @@ const START = "2027-01-01";           // the diary has no days before this one
 
 /* ---------- state ---------- */
 let days = new Map(), order = [];      // the saved days, and their dates with the newest first
-let hung = [];                        // everything on the wall, nearest first: saved days, then mystery boxes
+let hung = [];                        // everything on the wall, nearest first: saved days, then empty squares
 let loaded = false, db = null, assets = null, storeDown = false;
 const flip = {wall: false, spiral: false, month: false};   // each mode has its own order; the usual one is false
 let sorted = false, spiral = false, month = 0;
@@ -33,39 +33,6 @@ const stage = $("stage"), title = $("title"), track = $("track");
 const toastEl = $("toast");
 let toastT;
 const toast = s => { toastEl.textContent = s; toastEl.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => toastEl.classList.remove("on"), 3200); };
-
-/* ---------- the mystery box: one tumbling candy cube, drawn once, shared by every future day ---------- */
-const FR = 48, FS = 256, COLS = 8;
-let atlas = null;
-function drawAtlas() {
-  atlas = document.createElement("canvas");
-  atlas.width = COLS * FS; atlas.height = FR / COLS * FS;
-  const g = atlas.getContext("2d"), H = FS * .285;
-  const rot = ([x, y, z], a) => {
-    const c = Math.cos(a), s = Math.sin(a); [x, z] = [x * c + z * s, z * c - x * s];
-    const t = -.5, ct = Math.cos(t), st = Math.sin(t); [y, z] = [y * ct - z * st, y * st + z * ct];
-    const r = -.13, cr = Math.cos(r), sr = Math.sin(r);
-    return [x * cr - y * sr, x * sr + y * cr, z];
-  };
-  const faces = [[[0, 0, 1], [1, 0, 0], [0, 1, 0]], [[1, 0, 0], [0, 0, -1], [0, 1, 0]], [[0, 0, -1], [-1, 0, 0], [0, 1, 0]], [[-1, 0, 0], [0, 0, 1], [0, 1, 0]], [[0, -1, 0], [1, 0, 0], [0, 0, 1]], [[0, 1, 0], [1, 0, 0], [0, 0, -1]]];
-  for (let f = 0; f < FR; f++) {
-    const cx = (f % COLS + .5) * FS, cy = ((f / COLS | 0) + .5) * FS;
-    faces.map(([n, u, v]) => ({n: rot(n, f / FR * Math.PI / 2), u: rot(u, f / FR * Math.PI / 2), v: rot(v, f / FR * Math.PI / 2)}))
-      .sort((a, b) => a.n[2] - b.n[2]).forEach(({n, u, v}) => {
-        const front = n[2] > 0;
-        g.setTransform(u[0], u[1], v[0], v[1], cx + n[0] * H, cy + n[1] * H);
-        const hue = 212 + n[0] * 95 + n[1] * 175, gr = g.createLinearGradient(-H, -H, H, H);
-        gr.addColorStop(0, `hsl(${hue - 35} 100% 74%)`); gr.addColorStop(.5, `hsl(${hue} 95% 66%)`); gr.addColorStop(1, `hsl(${hue + 45} 100% 68%)`);
-        g.globalAlpha = front ? .86 : .5;
-        g.fillStyle = gr; g.beginPath(); g.roundRect(-H, -H, H * 2, H * 2, H * .2); g.fill();
-        if (!front) return;
-        g.globalAlpha = .95; g.strokeStyle = "#fff"; g.lineWidth = H * .13;
-        g.beginPath(); g.roundRect(-H * .86, -H * .86, H * 1.72, H * 1.72, H * .22); g.stroke();
-        g.font = `700 ${H * 1.65}px "Libre Baskerville",serif`; g.textAlign = "center"; g.textBaseline = "alphabetic";
-        g.globalAlpha = 1; g.fillStyle = "#fff"; g.fillText("?", 0, H * .58);
-      });
-  }
-}
 
 /* ---------- one square per day ---------- */
 const tiles = new Map();
@@ -88,7 +55,7 @@ function makeTile(key) {
   return t;
 }
 function dress(t) {
-  const d = days.get(t.key), kind = d ? "photo" : "box";
+  const d = days.get(t.key), kind = d ? "photo" : "empty";
   const cover = d?.media?.[0], src = cover ? cover.src || "/_blob/" + cover.thumb : "";
   const sig = [kind, src, d?.rating, t.key === today, t.inMonth, cover?.kind].join();
   if (sig === t.sig) return;
@@ -96,11 +63,8 @@ function dress(t) {
   t.el.className = `day ${kind}${t.key === today ? " today" : ""}${cover?.kind === "video" ? " video" : ""}${t.on ? " on" : ""}`;
   t.lab.textContent = nth(t.key) + (t.inMonth ? "" : " " + fmt(t.key, {month: "short"}));
   if (d && RATES[d.rating]) { const i = document.createElement("i"); i.style.background = RATES[d.rating].c; t.lab.append(i); }
-  t.el.setAttribute("aria-label", longDate(t.key) + (d ? (RATES[d.rating] ? `, ${RATES[d.rating].name}` : "") : t.key > today || !isOwner() ? ", still a mystery" : ", nothing yet, add this day"));
-  t.pic.replaceChildren(); t.ctx = null; t.img = null; t.frame = -1;
-  if (kind === "box") {
-    const c = document.createElement("canvas"); c.width = c.height = FS; t.pic.append(c); t.ctx = c.getContext("2d");
-  }
+  t.el.setAttribute("aria-label", longDate(t.key) + (d ? (RATES[d.rating] ? `, ${RATES[d.rating].name}` : "") : t.key > today || !isOwner() ? ", nothing yet" : ", nothing yet, add this day"));
+  t.pic.replaceChildren(); t.img = null;
 }
 function wake(t) {          // load the picture only once the square comes into view
   if (t.kind !== "photo" || t.img || !t.src) return;
@@ -119,7 +83,7 @@ function press(t) {
 const BOXES = 52;
 function refresh() {
   order = [...days.keys()].sort().reverse();
-  const boxes = [];                   // a missed day keeps its box, and the days to come queue up behind
+  const boxes = [];                   // a missed day keeps its square, and the days to come queue up behind
   if (loaded || storeDown) {
     for (let k = today, n = 0; k >= START && n < 12; k = addDays(k, -1)) if (!days.has(k)) { boxes.push(k); n++; }
     for (let k = today < START ? START : addDays(today, 1); boxes.length < BOXES; k = addDays(k, 1)) boxes.push(k);
@@ -224,6 +188,8 @@ const mod = (a, n) => ((a % n) + n) % n;
 const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
 const ease = t => t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
 const calm = () => calmQuery.matches;
+const roots = makeRoots($("roots"));
+let titleHalf = 100, sprout = 0;       // the tunnel of roots around the wall
 function measure() {
   W = stage.clientWidth; H = stage.clientHeight;
   // the calendar is a smaller block in the middle, with white space on every side; its rows slide and fade inside it
@@ -241,6 +207,7 @@ function measure() {
   const c = $("shell"), dpr = Math.min(2, devicePixelRatio || 1);
   if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
   pen.setTransform(dpr, 0, 0, dpr, 0, 0);
+  roots.size(W, H); titleHalf = parseFloat(getComputedStyle(title).fontSize) * 4.5;
 }
 new ResizeObserver(measure).observe(stage);
 
@@ -286,8 +253,7 @@ function drawSpiral(now, dt) {
     pen.globalAlpha = fog * E;
     const src = day?.media[0] && (day.media[0].src || "/_blob/" + day.media[0].thumb), im = src && s > 5 ? thumb(src) : null;
     if (im) pen.drawImage(im, x - s / 2, y - s / 2, s, s);
-    else if (!day && atlas && s > 5) { const f = still ? 14 : Math.floor(mod(now / 62 + v * 5, FR)); pen.drawImage(atlas, f % COLS * FS, (f / COLS | 0) * FS, FS, FS, x - s * .6, y - s * .6, s * 1.2, s * 1.2); }
-    else { pen.fillStyle = day ? RATES[day.rating]?.c ?? "#ccc" : "#d58cf0"; pen.fillRect(x - s / 2, y - s / 2, s, s); }
+    else { pen.fillStyle = day ? RATES[day.rating]?.c ?? "#ccc" : "#e6e6e6"; pen.fillRect(x - s / 2, y - s / 2, s, s); }
   }
   pen.globalAlpha = 1;
 }
@@ -314,13 +280,6 @@ function put(t, x, y, s, o, label, fog) {
   const l = label.toFixed(2);
   if (l !== t.l) { t.l = l; t.lab.style.transform = `scale(${l})`; }
 }
-function tumble(t, now) {
-  if (!t.ctx || !t.on || !atlas) return;
-  const f = calm() ? 14 : Math.floor(mod(now / 62 + t.o * 5, FR));
-  if (f === t.frame) return;
-  t.frame = f; t.ctx.clearRect(0, 0, FS, FS);
-  t.ctx.drawImage(atlas, f % COLS * FS, (f / COLS | 0) * FS, FS, FS, 0, 0, FS, FS);
-}
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(.05, (now - last) / 1000); last = now;
@@ -346,6 +305,9 @@ function frame(now) {
   const to = clamp((td + 620) / 380) * (1 - clamp(g * 2.2)) * (1 - clamp(gs * 2.6));
   title.style.opacity = to; title.style.visibility = to ? "" : "hidden";
   title.style.transform = `translate(${still ? 0 : px * -10}px,${still ? 0 : py * -8}px) scale(${ts / rest})`;
+
+  sprout = still ? 1 : Math.min(1, sprout + dt / 2.6);
+  roots.draw(cam - pull, +((1 - clamp(g * 1.7)) * (1 - clamp(gs * 2.2))).toFixed(3), 1 - (1 - sprout) ** 3, still ? 0 : px, still ? 0 : py, to, titleHalf);
 
   for (const [k, t] of tiles) {
     if (t.wait > 0) t.wait -= dt;
@@ -385,7 +347,6 @@ function frame(now) {
       } else o *= 1 - Math.max(u, spiral ? clamp(gs * 2) : 0);
     }
     put(t, x, y, s, o, label, fog);
-    tumble(t, now);
   }
 }
 
@@ -633,7 +594,6 @@ function start(was) {
   if (was?.sorted) setSorted(true);
   if (was?.spiral) setSpiral(true);
   if (was?.draft) openEditor(was.draft.key, was.draft);
-  document.fonts.load('700 80px "Libre Baskerville"', "?").catch(() => {}).then(() => { drawAtlas(); for (const t of tiles.values()) t.frame = -1; });
   requestAnimationFrame(frame);
   connect();
 }
