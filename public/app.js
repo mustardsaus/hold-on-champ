@@ -188,8 +188,8 @@ const mod = (a, n) => ((a % n) + n) % n;
 const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
 const ease = t => t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
 const calm = () => calmQuery.matches;
-const roots = makeRoots($("roots"));
-let titleHalf = 100, sprout = 0;       // the tunnel of roots around the wall
+const tunnel = makeTunnel($("tunnel"));
+let titleHalf = 100, sprout = 0;       // the shell that winds around the wall
 function measure() {
   W = stage.clientWidth; H = stage.clientHeight;
   // the calendar is a smaller block in the middle, with white space on every side; its rows slide and fade inside it
@@ -207,7 +207,7 @@ function measure() {
   const c = $("shell"), dpr = Math.min(2, devicePixelRatio || 1);
   if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
   pen.setTransform(dpr, 0, 0, dpr, 0, 0);
-  roots.size(W, H); titleHalf = parseFloat(getComputedStyle(title).fontSize) * 4.5;
+  tunnel.size(W, H); titleHalf = parseFloat(getComputedStyle(title).fontSize) * 4.5;
 }
 new ResizeObserver(measure).observe(stage);
 
@@ -307,7 +307,7 @@ function frame(now) {
   title.style.transform = `translate(${still ? 0 : px * -10}px,${still ? 0 : py * -8}px) scale(${ts / rest})`;
 
   sprout = still ? 1 : Math.min(1, sprout + dt / 2.6);
-  roots.draw(cam - pull, +((1 - clamp(g * 1.7)) * (1 - clamp(gs * 2.2))).toFixed(3), 1 - (1 - sprout) ** 3, still ? 0 : px, still ? 0 : py, to, titleHalf);
+  tunnel.draw(cam - pull, +((1 - clamp(g * 1.7)) * (1 - clamp(gs * 2.2))).toFixed(3), 1 - (1 - sprout) ** 3, still ? 0 : px, still ? 0 : py, to, titleHalf);
 
   for (const [k, t] of tiles) {
     if (t.wait > 0) t.wait -= dt;
