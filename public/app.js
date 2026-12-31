@@ -25,8 +25,7 @@ let today = keyOf(new Date());
 let real = new Map(), samples = new Map(), days = new Map(), order = [];   // order: newest first
 let loaded = false, db = null, assets = null, storeDown = false;
 const flip = {wall: false, spiral: false, month: false};   // each mode has its own order; the usual one is false
-let sorted = false, spiral = false, month = 0, hideSamples = false;
-try { hideSamples = localStorage.getItem("hoc-hide-samples") === "1"; } catch {}
+let sorted = false, spiral = false, month = 0;
 const calmQuery = matchMedia("(prefers-reduced-motion: reduce)");
 const stage = $("stage"), title = $("title"), track = $("track");
 const toastEl = $("toast");
@@ -66,32 +65,52 @@ function drawAtlas() {
   }
 }
 
+/* ---------- the reel: a sample day shows a little wheel of icons that spins, settles and spins again ---------- */
+const RS = 168, SLOT = .92;            // canvas size, and the angle between two icons on the wheel
+let icons = null;
+function drawIcons() {
+  icons = ICONS.map(d => {
+    const c = document.createElement("canvas"); c.width = c.height = RS;
+    const g = c.getContext("2d"), k = RS / 48;
+    g.setTransform(k, 0, 0, k, RS / 4, RS / 4);
+    g.lineWidth = 1.4; g.lineCap = g.lineJoin = "round"; g.strokeStyle = "#111"; g.stroke(new Path2D(d));
+    return c;
+  });
+}
+function reel(t, now) {
+  icons || drawIcons();
+  const T = 3.6 + t.o % 7 * .4, at = now / 1000 / T + t.o * .37, n = Math.floor(at), q = Math.min(1, (at - n) / .5), hop = 4 + t.o % 3;
+  const pos = calm() ? t.o * 5 : t.o * 5 + n * hop + hop * (1 + 1.9 * (q - 1) ** 3 + .9 * (q - 1) ** 2);      // runs past a touch, then drops back
+  if (pos === t.frame) return;
+  t.frame = pos; const g = t.ctx; g.clearRect(0, 0, RS, RS);
+  for (let i = Math.floor(pos) - 1; i <= Math.floor(pos) + 2; i++) {
+    const a = (i - pos) * SLOT, c = Math.cos(a); if (c <= .08) continue;
+    g.globalAlpha = c ** 2.2; g.drawImage(icons[mod(i, icons.length)], 0, RS / 2 + Math.sin(a) * RS * .56 - RS / 2 * c, RS, RS * c);
+  }
+}
+
 /* ---------- one square per day ---------- */
 const tiles = new Map();
 const golden = 2.399963;
-function makeTile(key, ghost) {
+function makeTile(key) {
   const el = document.createElement("button");
   el.type = "button";
   const lab = document.createElement("span"), pic = document.createElement("span");
   lab.className = "lab"; pic.className = "pic"; el.append(lab, pic);
   const o = ordinal(key), a = o * golden, q = (o * 7 % 11) / 10, r = .74 + .5 * q;
-  const t = {key, o, el, lab, pic, ghost, x: Math.cos(a) * r, y: Math.sin(a) * r, ph: (o * 1.7) % 6.283,
+  const t = {key, o, el, lab, pic, x: Math.cos(a) * r, y: Math.sin(a) * r, ph: (o * 1.7) % 6.283,
     m: 0, to: 0, wait: 0, u: 0, sx: 0, sy: 0, ss: 0, near: false, i: -1, on: false, sig: "", src: "", inMonth: false};
   el.style.zIndex = 1;
-  if (ghost) { el.tabIndex = -1; el.setAttribute("aria-hidden", "true"); }
   el.addEventListener("click", () => { if (!dragged) press(t); });
   el.addEventListener("focus", () => { if (t.inMonth && el.matches(":focus-visible")) reveal(t); });
   dress(t);
-  if (ghost) stage.append(el);
-  else {
-    let after = null;
-    for (const [, x] of tiles) if (x.o > o && (!after || x.o < after.o)) after = x;
-    stage.insertBefore(el, after?.el ?? null);
-  }
+  let after = null;
+  for (const [, x] of tiles) if (x.o > o && (!after || x.o < after.o)) after = x;
+  stage.insertBefore(el, after?.el ?? null);
   return t;
 }
 function dress(t) {
-  const d = days.get(t.key), kind = d ? "photo" : t.key > today ? "box" : "empty";
+  const d = days.get(t.key), kind = d ? d.sample ? "reel" : "photo" : t.key > today ? "box" : "empty";
   const cover = d?.media?.[0], src = cover ? cover.src || "/_blob/" + cover.thumb : "";
   const sig = [kind, src, d?.rating, t.key === today, t.inMonth, cover?.kind].join();
   if (sig === t.sig) return;
@@ -101,8 +120,8 @@ function dress(t) {
   if (d && RATES[d.rating]) { const i = document.createElement("i"); i.style.background = RATES[d.rating].c; t.lab.append(i); }
   t.el.setAttribute("aria-label", longDate(t.key) + (d ? (RATES[d.rating] ? `, ${RATES[d.rating].name}` : "") + (d.sample ? ", sample" : "") : kind === "box" ? ", still a mystery" : ", nothing yet, add this day"));
   t.pic.replaceChildren(); t.ctx = null; t.img = null; t.frame = -1;
-  if (kind === "box") {
-    const c = document.createElement("canvas"); c.width = c.height = FS; t.pic.append(c); t.ctx = c.getContext("2d");
+  if (kind === "box" || kind === "reel") {
+    const c = document.createElement("canvas"); c.width = c.height = kind === "box" ? FS : RS; t.pic.append(c); t.ctx = c.getContext("2d");
   }
 }
 function wake(t) {          // load the picture only once the square comes into view
@@ -122,7 +141,7 @@ function press(t) {
 
 /* ---------- which days exist ---------- */
 function refresh() {
-  if (loaded || storeDown) samples = real.size || hideSamples ? new Map() : sampleDays(today, addDays);
+  if (loaded || storeDown) samples = real.size ? new Map() : sampleDays(today, addDays);
   days = new Map([...samples, ...real]);
   order = [...days.keys()].sort().reverse();
   for (const [k, t] of tiles) if (!days.has(k) && !t.inMonth && !t.near) { if (t.m > 0) t.to = 0; else { t.el.remove(); tiles.delete(k); } }
@@ -136,11 +155,8 @@ function refresh() {
   if (!month) month = Math.min(hi, Math.max(lo, monthOf(today)));
   layMonth(true); laySpiral();
   for (const t of tiles.values()) dress(t);
-  ghosts.forEach(t => { t.sig = ""; dress(t); });
   const has = !!days.get(today), say = has ? "Open today" : "Add today"; $("add").classList.toggle("has", has); $("add").title = say; $("add").setAttribute("aria-label", say);
-  $("note").hidden = !(samples.size || storeDown);
-  $("clear").hidden = !samples.size;
-  $("notetext").textContent = storeDown ? "Can't reach your saved days right now, so nothing can be saved here." : "These are sample days. They vanish when you save your first real one.";
+  $("note").hidden = !storeDown;
   title.style.zIndex = order.length ? order.length * 2 - 1 : 0;
   measure();
 }
@@ -150,7 +166,7 @@ const range = () => {
 };
 
 /* ---------- the month: 4 rows, 7 columns, row 4 also carries 29, 30 and 31 ---------- */
-let rows = [[], [], [], []], ghosts = [];
+let rows = [[], [], [], []];
 const off = [0, 0, 0, 0], fling = [0, 0, 0, 0];
 let hoverRow = -1, dragged = false;
 function layMonth(keep) {
@@ -218,12 +234,12 @@ function setSorted(v) {
   layMonth(); showMode();
 }
 function reveal(t) {      // keyboard focus brings the square to the middle of its row
-  const N = rows[t.row].length, period = N * cw, x = mod(t.col * cw + off[t.row], period);
-  if (x < 0 || x > W - cw) off[t.row] += W / 2 - cw / 2 - x;
+  const c = mod((t.col + .5) * cw + off[t.row], rows[t.row].length * cw);
+  if (c < cw / 2 || c > calW - cw / 2) off[t.row] += calW / 2 - c;
 }
 
 /* ---------- geometry ---------- */
-let W = 1, H = 1, cw = 1, rh = 1, top0 = 0, size = 1, wallSize = 1, hx = 1, hy = 1, cam = 0, g = 0, gTo = 0;
+let W = 1, H = 1, cw = 1, rh = 1, top0 = 0, calW = 1, size = 1, wallSize = 1, hx = 1, hy = 1, cam = 0, g = 0, gTo = 0;
 const DZ = 380, FAR = 7200, SCROLL = 1.5, TITLE_Z = 200, BASE = 240, PERS = 900;
 const mod = (a, n) => ((a % n) + n) % n;
 const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
@@ -231,11 +247,13 @@ const ease = t => t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
 const calm = () => calmQuery.matches;
 function measure() {
   W = stage.clientWidth; H = stage.clientHeight;
-  const phone = W <= 1000, short = H < 520;
-  cw = W / (W <= 600 ? 3.4 : 7);
-  top0 = phone ? 68 : short ? 64 : 90;
-  rh = (H - top0 - 66) / 4;
-  size = Math.max(36, Math.min(cw * (phone ? .66 : .56), rh - 72));
+  // the calendar is a smaller block in the middle, with white space on every side; its rows slide and fade inside it
+  const phone = W <= 760, few = W <= 600, block = phone ? H - 150 : Math.min(H * .7, W * .52), top = phone ? 74 : (H - 40 - block) / 2, bar = phone ? 0 : 74;
+  calW = few ? W - 48 : phone ? W - 80 : Math.min(W * .7, block * 1.75);
+  cw = calW / (few ? 3 : 7);
+  top0 = top + bar; rh = (block - bar) / 4;
+  size = Math.max(32, Math.min(cw * (few ? .72 : .6), rh - (few ? 58 : 50)));
+  document.documentElement.style.setProperty("--cal", top + "px");
   wallSize = clamp(Math.min(W, H) * .21, 92, 200);
   hx = W / 2 - wallSize * .42; hy = H / 2 - wallSize * .5 - 78;
   const depth = order.length ? Math.max(TITLE_Z + 500, (order.length - 1) * DZ) : 0;
@@ -311,7 +329,7 @@ function put(t, x, y, s, o, label, fog) {
   if (!on) return;
   wake(t);
   t.el.style.transform = `translate3d(${x.toFixed(2)}px,${y.toFixed(2)}px,0) scale(${s.toFixed(4)})`;
-  t.el.style.opacity = o.toFixed(3);
+  t.el.style.opacity = o < .02 ? 0 : o.toFixed(3);      // a day waiting off to the side stays reachable by keyboard
   t.el.style.pointerEvents = o < .3 ? "none" : "";
   const f = Math.round(fog * 24) / 24;      // squares stay solid and fade to white, like mist
   if (f !== t.f) { t.f = f; t.lab.style.opacity = f; t.pic.style.setProperty("--fog", f); }
@@ -319,7 +337,9 @@ function put(t, x, y, s, o, label, fog) {
   if (l !== t.l) { t.l = l; t.lab.style.transform = `scale(${l})`; }
 }
 function tumble(t, now) {
-  if (!t.ctx || !t.on || !atlas) return;
+  if (!t.ctx || !t.on) return;
+  if (t.kind === "reel") return reel(t, now);
+  if (!atlas) return;
   const f = calm() ? 14 : Math.floor(mod(now / 62 + t.o * 5, FR));
   if (f === t.frame) return;
   t.frame = f; t.ctx.clearRect(0, 0, FS, FS);
@@ -335,7 +355,7 @@ function frame(now) {
   px += (mx - px) * (1 - Math.exp(-dt * 3)); py += (my - py) * (1 - Math.exp(-dt * 3));
   gTo = sorted ? 1 : 0;
   g = still ? gTo : g < gTo ? Math.min(gTo, g + dt / 1.25) : Math.max(gTo, g - dt / 1.25);
-  const G = ease(g), pull = G * 2200, speed = W / 95;
+  const G = ease(g), pull = G * 2200, speed = calW / 95;
   const paused = tabbing(), S = ease(gs);
 
   for (let r = 0; r < 4; r++) {
@@ -373,11 +393,11 @@ function frame(now) {
     let label = 1;
     if (e) {
       const N = rows[t.row]?.length || 7, period = N * cw;
-      if (t.inMonth) { t.px = mod(t.col * cw + off[t.row] + cw, period) - cw; t.py = top0 + (t.row + .5) * rh + 14; }
+      if (t.inMonth) { t.px = mod((t.col + .5) * cw + off[t.row], period); t.edge = clamp(Math.min(t.px, calW - t.px) / (cw * .46), .013); t.px += (W - calW) / 2; t.py = top0 + (t.row + .5) * rh + 14; }
       if (t.mv > 0) { t.mv = still ? 0 : Math.max(0, t.mv - dt / .9); const q = ease(t.mv); t.px += (t.ox - t.px) * q; t.py += (t.oy - t.py) * q; }
       const ms = size / BASE;
-      x += (t.px + cw / 2 - x) * e; y += (t.py - y) * e; s += (ms - s) * e; o += (1 - o) * e; fog += (1 - fog) * e;
-      label = 1 + (clamp(size / 6, 13, 18) / 24 / ms - 1) * e;
+      x += (t.px - x) * e; y += (t.py - y) * e; s += (ms - s) * e; o += (t.edge - o) * e; fog += (1 - fog) * e;
+      label = 1 + (clamp(size / 6, 12.5, 18) / 24 / ms - 1) * e;
     }
     if (gs) {
       if (!shown || o < .02) t.u = Math.max(t.u, +!!t.near);
@@ -390,17 +410,6 @@ function frame(now) {
     }
     put(t, x, y, s, o, label, fog);
     tumble(t, now);
-  }
-  // when a square straddles the screen edge, its other half needs to be on the far side
-  for (let r = 0; r < 4; r++) {
-    const row = rows[r], N = row.length;
-    let gh = ghosts[r];
-    const src = N && N * cw < W + cw ? row.find(t => t.px < 0 && t.m === 1 && !(t.mv > 0)) : null;
-    if (!src) { if (gh?.on) { gh.on = false; gh.el.classList.remove("on"); } continue; }
-    if (!gh) gh = ghosts[r] = makeTile(src.key, true);
-    if (gh.key !== src.key || !gh.inMonth) { gh.key = src.key; gh.o = src.o; gh.inMonth = true; gh.sig = ""; dress(gh); }
-    put(gh, src.px + N * cw + cw / 2, src.py, size / BASE, 1, +src.l, 1);
-    tumble(gh, now);
   }
 }
 
@@ -440,7 +449,6 @@ $("order").onclick = flipOrder;
 $("prev").onclick = () => go(-1);
 $("next").onclick = () => go(1);
 $("add").onclick = () => days.get(today) ? openViewer(today, $("add")) : openEditor(today);
-$("clear").onclick = () => { hideSamples = true; try { localStorage.setItem("hoc-hide-samples", "1"); } catch {} spot.wall = spot.spiral = 0; scrollTo(0, 0); refresh(); };
 
 /* ---------- reading a day ---------- */
 let viewing = null, viewed = "";
